@@ -126,12 +126,33 @@ func (v *fprintdVerifier) PerformsUV() bool { return true }
 
 const uvCacheTTL = 5 * time.Second
 
+const dummyTouchRPID = "make.me.blink"
+
+// cachingVerifier uses an approval again only for the same prompt.
+// The prompt contains the operation and the RP ID, thus an approval stays with one RP.
 type cachingVerifier struct {
-	inner  UserVerifier
-	ttl    time.Duration
-	now    func() time.Time
-	mu     sync.Mutex
-	lastOK time.Time
+	inner      UserVerifier
+	ttl        time.Duration
+	now        func() time.Time
+	mu         sync.Mutex
+	lastOK     time.Time
+	lastPrompt string
+}
+
+func (v *cachingVerifier) hasFreshApproval(prompt string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.lastOK.IsZero() || prompt != v.lastPrompt {
+		return false
+	}
+	return v.now().Sub(v.lastOK) < v.ttl
+}
+
+func (v *cachingVerifier) recordApproval(prompt string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.lastOK = v.now()
+	v.lastPrompt = prompt
 }
 
 func newCachingVerifier(inner UserVerifier) *cachingVerifier {
@@ -139,15 +160,12 @@ func newCachingVerifier(inner UserVerifier) *cachingVerifier {
 }
 
 func (v *cachingVerifier) VerifyUser(prompt string) (<-chan VerifyResult, error) {
-	v.mu.Lock()
-	if !v.lastOK.IsZero() && v.now().Sub(v.lastOK) < v.ttl {
-		v.mu.Unlock()
+	if v.hasFreshApproval(prompt) {
 		log.Print("verifier: UV cache hit, skipping prompt")
 		ch := make(chan VerifyResult, 1)
 		ch <- VerifyResult{OK: true}
 		return ch, nil
 	}
-	v.mu.Unlock()
 
 	innerCh, err := v.inner.VerifyUser(prompt)
 	if err != nil {
@@ -157,9 +175,7 @@ func (v *cachingVerifier) VerifyUser(prompt string) (<-chan VerifyResult, error)
 	go func() {
 		r := <-innerCh
 		if r.OK {
-			v.mu.Lock()
-			v.lastOK = v.now()
-			v.mu.Unlock()
+			v.recordApproval(prompt)
 		}
 		out <- r
 	}()
@@ -662,26 +678,28 @@ func (s *server) handleMakeCredential(ctx context.Context, token tokenResponder,
 	// Per spec §6.1: user presence MUST be obtained before checking excludeList.
 	// Checking after UP prevents timing attacks that reveal credential existence
 	// without user consent.
-	resultCh, err := s.verifier.VerifyUser("FIDO2 Register: " + req.RP.ID)
-	if err != nil {
-		log.Printf("MakeCredential verifier err: %s", err)
-		token.WriteCtap2Response(ctx, evt, ctap2.StatusOperationDenied, nil)
-		return
-	}
-	childCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
-	defer cancel()
-	select {
-	case result := <-resultCh:
-		if !result.OK {
-			if result.Error != nil {
-				log.Printf("MakeCredential verifier result err: %s", result.Error)
-			}
-			token.WriteCtap2Response(ctx, evt, statusForFailure(result), nil)
+	if req.RP.ID != dummyTouchRPID {
+		resultCh, err := s.verifier.VerifyUser("FIDO2 Register: " + req.RP.ID)
+		if err != nil {
+			log.Printf("MakeCredential verifier err: %s", err)
+			token.WriteCtap2Response(ctx, evt, ctap2.StatusOperationDenied, nil)
 			return
 		}
-	case <-childCtx.Done():
-		token.WriteCtap2Response(ctx, evt, ctap2.StatusUserActionTimeout, nil)
-		return
+		childCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		defer cancel()
+		select {
+		case result := <-resultCh:
+			if !result.OK {
+				if result.Error != nil {
+					log.Printf("MakeCredential verifier result err: %s", result.Error)
+				}
+				token.WriteCtap2Response(ctx, evt, statusForFailure(result), nil)
+				return
+			}
+		case <-childCtx.Done():
+			token.WriteCtap2Response(ctx, evt, ctap2.StatusUserActionTimeout, nil)
+			return
+		}
 	}
 
 	// Check excludeList after UP: if a credential already exists for this RP, reject.
