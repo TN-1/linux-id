@@ -1,5 +1,5 @@
 Name:           linux-id
-Version:        0.2.5
+Version:        0.2.6
 Release:        1%{?dist}
 Summary:        FIDO token implementation for Linux using TPM
 
@@ -76,6 +76,8 @@ install -Dpm 0644 %{SOURCE3} %{buildroot}%{_modulesloaddir}/uhid.conf
 %{_modulesloaddir}/uhid.conf
 
 %changelog
+* Mon Dec 07 2026 Hamish West <hamish@hamishwest.xyz> - 0.2.6-1
+- Update to 0.2.6
 * Wed Nov 25 2026 Hamish West <hamish@hamishwest.xyz> - 0.2.5-1
 - Update to 0.2.5
 * Sun Sep 20 2026 Hamish West <hamish@hamishwest.xyz> - 0.2.4-2
