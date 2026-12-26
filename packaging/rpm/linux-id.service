@@ -8,14 +8,14 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/linux-id${auth_arg}
+ExecStart=/usr/bin/linux-id
 
 # Retry until udev applies the uaccess ACL on /dev/tpmrm0 and /dev/uhid
 Restart=on-failure
 RestartSec=1s
 
 ProtectProc=noaccess
-# pinentry may need to access /run/user/\$UID/wayland-0
+# pinentry may need to access /run/user/$UID/wayland-0
 BindReadOnlyPaths=%t
 # pinentry may need to access /tmp/.X11-unix
 BindReadOnlyPaths=%T/.X11-unix
